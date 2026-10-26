@@ -18,7 +18,7 @@ builds:
 The kprobes variant enables `CONFIG_KSU`, `CONFIG_KPROBES`,
 `CONFIG_KPROBE_EVENTS`, and `CONFIG_KSU_KPROBES_HOOK`; manual hook mode is
 disabled. The KernelSU Next source is pinned to
-[`v3.4.0-legacy-21-g0b17f242`](https://github.com/KernelSU-Next/KernelSU-Next/tree/0b17f242).
+[`v3.4.0-legacy-22-g165b87fa`](https://github.com/KernelSU-Next/KernelSU-Next/tree/165b87fa99abfe78058c4dc9df43c432e86b8011).
 The manual-hook integration has been build-verified in the alioth `boot.img`.
 
 The [non-GKI integration guide](https://kernelsu-next.github.io/webpage/pages/how-to-integrate-for-non-gki.html)
@@ -46,9 +46,10 @@ The original calibration buffer is restored after the send.
 
 This workaround was confirmed to make the headset path usable in device
 testing. It is not a confirmed root-cause fix; the cause of the ADSP failure
-remains unknown. Other calibration blocks and Bluetooth audio do not match
-the filter conditions, so they are not intentionally changed.
+remains unknown. Other calibration blocks, including Bluetooth audio, do not
+match the filter conditions and are not intentionally changed.
 
 No long-term regression testing or kernel build is implied by this
 documentation. Rebuild and test the kernel against the matching LineageOS
-build. After an OTA, use a kernel image built for that new OS build.
+build. After an OTA, first boot the updated OS, then use a kernel image built
+for that exact OS build.
