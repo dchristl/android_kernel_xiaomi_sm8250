@@ -1,0 +1,126 @@
+name: Upstream-Sync-Check (All Branches)
+
+on:
+  schedule:
+    # Einmal täglich um 06:00 UTC prüfen
+    - cron: '0 6 * * *'
+  # Manueller Start über die GitHub Actions UI
+  workflow_dispatch:
+
+env:
+  # Upstream-Repository, gegen das abgeglichen wird
+  UPSTREAM_REPO: 'https://github.com/LineageOS/android_kernel_xiaomi_sm8250.git'
+  # Branch im Upstream, der vollständig enthalten sein soll
+  UPSTREAM_BRANCH: 'lineage-24.0'
+  # Welche Branches des Forks geprüft werden (glob pattern)
+  # "*" = alle, "kprobe_*" = nur kprobe Branches, "lineage-*" = nur lineage Branches
+  LOCAL_BRANCH_PATTERN: '*'
+  # Branches ausschließen (komma-getrennt), z. B. "gh-pages,dependabot/*"
+  EXCLUDE_BRANCHES: ''
+
+jobs:
+  upstream-check:
+    name: Prüfen, ob alle Branches Upstream-Änderungen enthalten
+    runs-on: ubuntu-latest
+    steps:
+      - name: Repository auschecken (voller Verlauf, alle Branches)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Upstream-Remote hinzufügen und abrufen
+        run: |
+          git remote add upstream "${UPSTREAM_REPO}" 2>/dev/null || true
+          git fetch --quiet upstream "${UPSTREAM_BRANCH}" || {
+            echo "::error::Konnte Upstream-Branch '${UPSTREAM_BRANCH}' nicht von '${UPSTREAM_REPO}' abrufen."
+            exit 1
+          }
+
+      - name: Alle Branches des Forks prüfen
+        run: |
+          set -euo pipefail
+
+          UPSTREAM_REF="upstream/${UPSTREAM_BRANCH}"
+
+          # Alle Branches des Forks (= origin/*) auflisten, ohne origin/HEAD
+          mapfile -t ALL_BRANCHES < <(git for-each-ref --format='%(refname:strip=3)' refs/remotes/origin/ \
+            | grep -v '^HEAD$' | sort -u)
+
+          if [ "${#ALL_BRANCHES[@]}" -eq 0 ]; then
+            echo "::error::Keine Branches unter origin/* gefunden."
+            exit 1
+          fi
+
+          # Excludes in Array umwandeln (komma-getrennt), Leerzeichen trimmen
+          IFS=',' read -r -a EXCLUDE_ARR <<< "${EXCLUDE_BRANCHES}"
+          EXCLUDE_ARR=("${EXCLUDE_ARR[@]## }")
+          EXCLUDE_ARR=("${EXCLUDE_ARR[@]%% }")
+
+          matches_pattern() {
+            local branch="$1"
+            case "$branch" in
+              ${LOCAL_BRANCH_PATTERN}) return 0 ;;
+              *) return 1 ;;
+            esac
+          }
+
+          is_excluded() {
+            local branch="$1"
+            local excl
+            for excl in "${EXCLUDE_ARR[@]}"; do
+              [ -z "$excl" ] && continue
+              case "$branch" in
+                $excl) return 0 ;;
+              esac
+            done
+            return 1
+          }
+
+          FAILED_BRANCHES=()
+          CHECKED=0
+          TOTAL_MISSING=0
+
+          for BRANCH in "${ALL_BRANCHES[@]}"; do
+            if ! matches_pattern "$BRANCH"; then
+              echo "Überspringe Branch '$BRANCH' (passt nicht auf Pattern '${LOCAL_BRANCH_PATTERN}')"
+              continue
+            fi
+            if is_excluded "$BRANCH"; then
+              echo "Überspringe Branch '$BRANCH' (excluded)"
+              continue
+            fi
+
+            CHECKED=$((CHECKED + 1))
+            echo "----------------------------------------"
+            echo "Prüfe Branch: origin/$BRANCH"
+
+            # Commits, die im Upstream vorhanden, aber im Branch des Forks fehlen
+            MISSING=$(git rev-list --count "origin/${BRANCH}..${UPSTREAM_REF}" 2>/dev/null || echo "0")
+            MISSING=${MISSING:-0}
+
+            if [ "$MISSING" -gt 0 ]; then
+              echo "::group::Fehlende Commits in Branch '$BRANCH' ($MISSING Stück)"
+              git log --oneline "origin/${BRANCH}..${UPSTREAM_REF}"
+              echo "::endgroup::"
+              FAILED_BRANCHES+=("$BRANCH ($MISSING missing)")
+              TOTAL_MISSING=$((TOTAL_MISSING + MISSING))
+            else
+              echo "Branch '$BRANCH' ist up-to-date mit ${UPSTREAM_REF}"
+            fi
+          done
+
+          echo "----------------------------------------"
+          echo "Zusammenfassung:"
+          echo "  Geprüfte Branches: $CHECKED"
+          echo "  Branches mit fehlenden Commits: ${#FAILED_BRANCHES[@]}"
+          echo "  Gesamt fehlende Commits: $TOTAL_MISSING"
+
+          if [ "${#FAILED_BRANCHES[@]}" -gt 0 ]; then
+            echo "::error::Folgende Branches enthalten nicht alle Upstream-Änderungen:"
+            for f in "${FAILED_BRANCHES[@]}"; do
+              echo "::error::  - $f"
+            done
+            exit 1
+          fi
+
+          echo "✓ Alle geprüften Branches enthalten die Upstream-Änderungen."
